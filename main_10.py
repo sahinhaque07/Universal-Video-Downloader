@@ -971,14 +971,22 @@ class App(MDApp):
             pass
 
     # ─── FFmpeg ───────────────────────────────────────────────
+    @staticmethod
+    def _app_dir():
+        """Folder the app runs from (works for plain Python and PyInstaller builds)."""
+        if getattr(sys, "frozen", False):
+            return getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+        return os.path.dirname(os.path.abspath(__file__))
+
     def find_ffmpeg(self):
-        try:
-            subprocess.run(['ffmpeg', '-version'], capture_output=True, check=True)
-            return 'ffmpeg'
-        except Exception:
-            if os.path.exists("ffmpeg/ffmpeg.exe"):
-                return "ffmpeg/ffmpeg.exe"
-        return None
+        """Prefer an FFmpeg bundled with the app, then fall back to the system PATH."""
+        exe = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+        folders = {self._app_dir(), os.path.dirname(os.path.abspath(sys.executable))}
+        for folder in folders:
+            for candidate in (os.path.join(folder, "ffmpeg", exe), os.path.join(folder, exe)):
+                if os.path.isfile(candidate):
+                    return candidate
+        return shutil.which("ffmpeg")
 
     # ─── UI Helpers ───────────────────────────────────────────
     def log(self, msg):

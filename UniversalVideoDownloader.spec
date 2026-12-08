@@ -1,0 +1,67 @@
+# PyInstaller spec for Universal Video Downloader
+# Build:  pyinstaller UniversalVideoDownloader.spec --noconfirm
+# Optional: put FFmpeg in an "ffmpeg/" folder next to this file (ffmpeg.exe on
+# Windows) and it will be bundled automatically.
+
+import os
+import sys
+from PyInstaller.utils.hooks import collect_submodules
+
+try:
+    from kivymd import hooks_path as kivymd_hooks_path
+except Exception:
+    kivymd_hooks_path = None
+
+# yt-dlp loads its site extractors dynamically, so include them all.
+hiddenimports = collect_submodules("yt_dlp") + ["PIL._tkinter_finder"]
+
+datas = []
+if os.path.isdir("ffmpeg"):
+    datas.append(("ffmpeg", "ffmpeg"))
+
+# Windows only: Kivy's SDL2/GLEW runtime (older Kivy versions need this).
+kivy_bins = []
+try:
+    from kivy_deps import sdl2, glew
+    kivy_bins = sdl2.dep_bins + glew.dep_bins
+except Exception:
+    pass
+
+a = Analysis(
+    ["main_10.py"],
+    pathex=["."],
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[kivymd_hooks_path] if kivymd_hooks_path else [],
+    excludes=["matplotlib", "numpy", "scipy", "pandas"],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="Universal Video Downloader",
+    console=False,          # set True while debugging to see error messages
+    upx=False,              # UPX often triggers antivirus false positives
+    # icon="icon.ico",      # uncomment after adding an icon file
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    *[Tree(p) for p in kivy_bins],
+    upx=False,
+    name="Universal Video Downloader",
+)
+
+if sys.platform == "darwin":
+    app = BUNDLE(
+        coll,
+        name="Universal Video Downloader.app",
+        # icon="icon.icns",
+        bundle_identifier="com.sahinhaque.universalvideodownloader",
+    )
