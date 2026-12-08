@@ -5,17 +5,25 @@
 
 import os
 import sys
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_submodules, collect_all
 
 try:
     from kivymd import hooks_path as kivymd_hooks_path
 except Exception:
     kivymd_hooks_path = None
 
-# yt-dlp loads its site extractors dynamically, so include them all.
-hiddenimports = collect_submodules("yt_dlp") + ["PIL._tkinter_finder"]
+# KivyMD loads some modules (like icon_definitions) from .kv text that
+# PyInstaller can't see, so include the whole package, its files and fonts.
+kivymd_datas, kivymd_binaries, kivymd_hidden = collect_all("kivymd")
 
-datas = []
+# yt-dlp loads its site extractors dynamically, so include them all.
+hiddenimports = (
+    collect_submodules("yt_dlp")
+    + kivymd_hidden
+    + ["PIL._tkinter_finder"]
+)
+
+datas = list(kivymd_datas)
 if os.path.isdir("ffmpeg"):
     datas.append(("ffmpeg", "ffmpeg"))
 
@@ -30,6 +38,7 @@ except Exception:
 a = Analysis(
     ["main_10.py"],
     pathex=["."],
+    binaries=kivymd_binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[kivymd_hooks_path] if kivymd_hooks_path else [],
