@@ -88,7 +88,7 @@ These are the external Python libraries used by the application:
 Install them with:
 
 ```bash
-python -m pip install kivy kivymd yt-dlp Pillow
+python -m pip install kivy==2.3.0 kivymd==1.2.0 yt-dlp Pillow
 ```
 
 ### 3. Python standard-library modules
@@ -153,7 +153,7 @@ source .venv/bin/activate
 
 ```bash
 python -m pip install --upgrade pip
-python -m pip install kivy kivymd yt-dlp Pillow
+python -m pip install kivy==2.3.0 kivymd==1.2.0 yt-dlp Pillow
 ```
 
 If Kivy installation fails, check the [official Kivy installation guide](https://kivy.org/doc/stable/gettingstarted/installation.html) for instructions matching your operating system and Python version.

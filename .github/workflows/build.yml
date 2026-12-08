@@ -22,8 +22,7 @@ jobs:
       - name: Install Python packages
         run: |
           python -m pip install --upgrade pip
-          python -m pip install kivy kivymd yt-dlp Pillow pyinstaller
-
+                    python -m pip install kivy==2.3.0 kivymd==1.2.0 yt-dlp Pillow pyinstaller
       - name: Bundle FFmpeg
         shell: pwsh
         run: |
