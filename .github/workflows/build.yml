@@ -1,8 +1,8 @@
-name: Build and release
+name: Build Windows app
 
 on:
   push:
-    tags: ["v*"]        # e.g. git tag v1.0.0 && git push origin v1.0.0
+    tags: ["v*"]        # e.g. git tag v1.0.1 && git push origin v1.0.1
   workflow_dispatch:     # lets you run it manually from the Actions tab
 
 permissions:
@@ -10,18 +10,8 @@ permissions:
 
 jobs:
   build:
+    runs-on: windows-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            name: Windows
-          - os: macos-latest
-            name: macOS
-          - os: ubuntu-latest
-            name: Linux
-    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -29,19 +19,12 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install Linux system libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y python3-tk libgl1 libgl1-mesa-dri libmtdev1 xclip xvfb
-
       - name: Install Python packages
         run: |
           python -m pip install --upgrade pip
-          python -m pip install kivy kivymd yt-dlp Pillow pyinstaller imageio-ffmpeg
+          python -m pip install kivy kivymd yt-dlp Pillow pyinstaller
 
-      - name: Bundle FFmpeg (Windows)
-        if: runner.os == 'Windows'
+      - name: Bundle FFmpeg
         shell: pwsh
         run: |
           Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile ffmpeg.zip
@@ -50,53 +33,23 @@ jobs:
           Copy-Item ffmpeg_tmp/*/bin/ffmpeg.exe ffmpeg/
           Copy-Item ffmpeg_tmp/*/bin/ffprobe.exe ffmpeg/
 
-      - name: Bundle FFmpeg (macOS / Linux)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          mkdir -p ffmpeg
-          python -c "import imageio_ffmpeg, shutil; shutil.copy(imageio_ffmpeg.get_ffmpeg_exe(), 'ffmpeg/ffmpeg')"
-          chmod +x ffmpeg/ffmpeg
-
-      - name: Build app (Windows)
-        if: runner.os == 'Windows'
+      - name: Build app
         env:
           KIVY_GL_BACKEND: angle_sdl2
         run: pyinstaller UniversalVideoDownloader.spec --noconfirm
 
-      - name: Build app (Linux)
-        if: runner.os == 'Linux'
-        run: xvfb-run -a pyinstaller UniversalVideoDownloader.spec --noconfirm
-
-      - name: Build app (macOS)
-        if: runner.os == 'macOS'
-        run: pyinstaller UniversalVideoDownloader.spec --noconfirm
-
-      - name: Package (Windows)
-        if: runner.os == 'Windows'
+      - name: Package
         shell: pwsh
         run: Compress-Archive -Path "dist/Universal Video Downloader" -DestinationPath UniversalVideoDownloader-Windows.zip
 
-      - name: Package (macOS)
-        if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent "dist/Universal Video Downloader.app" UniversalVideoDownloader-macOS.zip
-
-      - name: Package (Linux)
-        if: runner.os == 'Linux'
-        run: tar -czf UniversalVideoDownloader-Linux.tar.gz -C dist "Universal Video Downloader"
-
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.name }}
-          path: |
-            UniversalVideoDownloader-*.zip
-            UniversalVideoDownloader-*.tar.gz
+          name: Windows
+          path: UniversalVideoDownloader-Windows.zip
 
       - name: Attach to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            UniversalVideoDownloader-*.zip
-            UniversalVideoDownloader-*.tar.gz
+          files: UniversalVideoDownloader-Windows.zip
           generate_release_notes: true
