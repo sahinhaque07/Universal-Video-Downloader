@@ -927,6 +927,10 @@ class App(MDApp):
             pass
         self.theme_cls.theme_style     = "Dark"
         self.theme_cls.primary_palette = "Red"
+        self.title = "Universal Video Downloader"
+        _logo = os.path.join(self._app_dir(), "logo.png")
+        if os.path.isfile(_logo):
+            self.icon = _logo
         self.ffmpeg         = self.find_ffmpeg()
         self.download_mode  = "video"
         self.info           = None   # yt-dlp info dict for a single video

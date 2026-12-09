@@ -26,6 +26,10 @@ hiddenimports = (
 datas = list(kivymd_datas)
 if os.path.isdir("ffmpeg"):
     datas.append(("ffmpeg", "ffmpeg"))
+if os.path.isfile("logo.png"):
+    datas.append(("logo.png", "."))
+
+ICON = "icon.ico" if os.path.isfile("icon.ico") else None
 
 # Windows only: Kivy's SDL2/GLEW runtime (older Kivy versions need this).
 kivy_bins = []
@@ -55,7 +59,7 @@ exe = EXE(
     name="Universal Video Downloader",
     console=False,          # set True while debugging to see error messages
     upx=False,              # UPX often triggers antivirus false positives
-    # icon="icon.ico",      # uncomment after adding an icon file
+    icon=ICON,
 )
 
 coll = COLLECT(

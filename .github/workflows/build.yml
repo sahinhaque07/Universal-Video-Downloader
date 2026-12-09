@@ -2,11 +2,11 @@ name: Build Windows app
 
 on:
   push:
-    tags: ["v*"]        # e.g. git tag v1.0.1 && git push origin v1.0.1
-  workflow_dispatch:     # lets you run it manually from the Actions tab
+    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
-  contents: write        # needed to attach files to a release
+  contents: write
 
 jobs:
   build:
@@ -22,7 +22,8 @@ jobs:
       - name: Install Python packages
         run: |
           python -m pip install --upgrade pip
-                    python -m pip install kivy==2.3.0 kivymd==1.2.0 yt-dlp Pillow pyinstaller
+          python -m pip install kivy==2.3.0 kivymd==1.2.0 yt-dlp Pillow pyinstaller
+
       - name: Bundle FFmpeg
         shell: pwsh
         run: |
@@ -37,18 +38,28 @@ jobs:
           KIVY_GL_BACKEND: angle_sdl2
         run: pyinstaller UniversalVideoDownloader.spec --noconfirm
 
-      - name: Package
+      - name: Package portable zip
         shell: pwsh
         run: Compress-Archive -Path "dist/Universal Video Downloader" -DestinationPath UniversalVideoDownloader-Windows.zip
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer.iss
 
       - uses: actions/upload-artifact@v4
         with:
           name: Windows
-          path: UniversalVideoDownloader-Windows.zip
+          path: |
+            UniversalVideoDownloader-Windows.zip
+            installer_output/UniversalVideoDownloader-Setup.exe
 
       - name: Attach to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: UniversalVideoDownloader-Windows.zip
+          files: |
+            installer_output/UniversalVideoDownloader-Setup.exe
+            UniversalVideoDownloader-Windows.zip
           generate_release_notes: true
