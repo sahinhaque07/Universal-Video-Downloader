@@ -32,11 +32,21 @@ jobs:
           New-Item -ItemType Directory -Force -Path ffmpeg | Out-Null
           Copy-Item ffmpeg_tmp/*/bin/ffmpeg.exe ffmpeg/
           Copy-Item ffmpeg_tmp/*/bin/ffprobe.exe ffmpeg/
+          .\ffmpeg\ffmpeg.exe -version
+          .\ffmpeg\ffprobe.exe -version
 
       - name: Build app
         env:
           KIVY_GL_BACKEND: angle_sdl2
         run: pyinstaller UniversalVideoDownloader.spec --noconfirm
+
+      - name: Verify FFmpeg and logo are inside the build
+        shell: pwsh
+        run: |
+          $d = "dist/Universal Video Downloader"
+          foreach ($n in "ffmpeg.exe","ffprobe.exe","Logo.png") {
+            if (-not (Get-ChildItem $d -Recurse -Filter $n)) { throw "$n missing from build" }
+          }
 
       - name: Package portable zip
         shell: pwsh

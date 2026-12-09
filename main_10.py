@@ -1,3 +1,10 @@
+import os, sys
+# In a windowed (no-console) Windows build, stdout/stderr/stdin are None and
+# anything that prints (Kivy, yt-dlp) would crash. Point them at devnull.
+for _n, _m in (("stdout", "w"), ("stderr", "w"), ("stdin", "r")):
+    if getattr(sys, _n, None) is None:
+        setattr(sys, _n, open(os.devnull, _m))
+
 from kivy.lang import Builder
 from kivymd.app import MDApp
 from kivy.clock import Clock
@@ -27,6 +34,9 @@ from kivy.factory import Factory
 from kivymd.uix.boxlayout import MDBoxLayout
 
 import yt_dlp
+
+# Hide the black console window that would flash for every ffmpeg call on Windows
+_NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 # ── Custom rounded progress bar ──────────────────────────────
 class RoundedProgress(Widget):
@@ -928,9 +938,11 @@ class App(MDApp):
         self.theme_cls.theme_style     = "Dark"
         self.theme_cls.primary_palette = "Red"
         self.title = "Universal Video Downloader"
-        _logo = os.path.join(self._app_dir(), "logo.png")
-        if os.path.isfile(_logo):
-            self.icon = _logo
+        for _name in ("logo.png", "Logo.png"):
+            _logo = os.path.join(self._app_dir(), _name)
+            if os.path.isfile(_logo):
+                self.icon = _logo
+                break
         self.ffmpeg         = self.find_ffmpeg()
         self.download_mode  = "video"
         self.info           = None   # yt-dlp info dict for a single video
@@ -982,15 +994,39 @@ class App(MDApp):
             return getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
         return os.path.dirname(os.path.abspath(__file__))
 
+    @staticmethod
+    def _ffmpeg_works(path):
+        """True only if this ffmpeg actually runs (not just 'the file exists')."""
+        try:
+            r = subprocess.run([path, "-version"], capture_output=True, timeout=15,
+                               stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
+            return r.returncode == 0
+        except Exception:
+            return False
+
     def find_ffmpeg(self):
-        """Prefer an FFmpeg bundled with the app, then fall back to the system PATH."""
+        """Find a WORKING ffmpeg: bundled with the app first, then system PATH."""
         exe = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
-        folders = {self._app_dir(), os.path.dirname(os.path.abspath(sys.executable))}
-        for folder in folders:
-            for candidate in (os.path.join(folder, "ffmpeg", exe), os.path.join(folder, exe)):
-                if os.path.isfile(candidate):
-                    return candidate
-        return shutil.which("ffmpeg")
+        folders = [self._app_dir(),
+                   os.path.dirname(os.path.abspath(sys.executable)),
+                   os.getcwd()]
+        candidates = []
+        for f in folders:
+            candidates += [os.path.join(f, "ffmpeg", exe),
+                           os.path.join(f, "_internal", "ffmpeg", exe),
+                           os.path.join(f, exe)]
+        candidates.append(shutil.which("ffmpeg"))
+        seen = set()
+        for c in candidates:
+            if not c:
+                continue
+            c = os.path.abspath(c)
+            if c in seen or not os.path.isfile(c):
+                continue
+            seen.add(c)
+            if self._ffmpeg_works(c):
+                return c
+        return None
 
     # ─── UI Helpers ───────────────────────────────────────────
     def log(self, msg):
@@ -1239,7 +1275,12 @@ class App(MDApp):
             "noplaylist": True,
         }
         if self.ffmpeg:
-            opts["ffmpeg_location"] = self.ffmpeg
+            d = os.path.dirname(self.ffmpeg)
+            probe = "ffprobe.exe" if os.name == "nt" else "ffprobe"
+            # Point yt-dlp at the folder only if ffprobe is there too; otherwise let
+            # yt-dlp find ffmpeg + ffprobe itself on PATH.
+            if d and os.path.isfile(os.path.join(d, probe)):
+                opts["ffmpeg_location"] = d
         return opts
 
     def _extract_info(self, url, download=False, extra_opts=None):
@@ -2109,7 +2150,7 @@ class App(MDApp):
                     '-acodec', 'pcm_s16le',
                 ] + meta_args + ['-y', output]
 
-            subprocess.run(cmd, capture_output=True)
+            subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
             if os.path.exists(raw):
                 os.remove(raw)
 
@@ -2225,7 +2266,7 @@ class App(MDApp):
                 '-c', 'copy',
             ] + meta_args + ['-y', output]
 
-        result = subprocess.run(cmd, capture_output=True)
+        result = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
 
         # Clean up temp files
         if os.path.exists(video):
@@ -2417,8 +2458,8 @@ class App(MDApp):
             cmd += ["-q:v", "2"]             # high quality JPEG
         cmd += [out]
         try:
-            flags = subprocess.CREATE_NO_WINDOW if sys.platform.startswith("win") else 0
-            r = subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=flags)
+            r = subprocess.run(cmd, capture_output=True, timeout=timeout,
+                               stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
         except Exception:
             return False
         ok = r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 0

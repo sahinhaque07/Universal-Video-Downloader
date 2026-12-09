@@ -20,6 +20,15 @@ Universal Video Downloader is a desktop application for saving media from popula
 
 The application includes a download queue, live progress feedback, an activity log, optional time-range clipping, and a separate frame-capture mode.
 
+## Download (Windows)
+
+Grab the latest build from the [Releases](../../releases) page:
+
+- **UniversalVideoDownloader-Setup.exe** – installer (recommended).
+- **UniversalVideoDownloader-Windows.zip** – portable version; unzip and run `Universal Video Downloader.exe`.
+
+FFmpeg is bundled, so nothing else needs to be installed. To build it yourself, push a tag such as `v1.0.1` (or run the **Build Windows app** workflow manually from the Actions tab).
+
 ## Features
 
 ### Media downloads

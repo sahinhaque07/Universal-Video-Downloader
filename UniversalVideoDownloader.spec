@@ -26,8 +26,13 @@ hiddenimports = (
 datas = list(kivymd_datas)
 if os.path.isdir("ffmpeg"):
     datas.append(("ffmpeg", "ffmpeg"))
-if os.path.isfile("logo.png"):
-    datas.append(("logo.png", "."))
+elif os.name == "nt":
+    # Don't silently ship an app that can't merge/convert on PCs without FFmpeg.
+    print("WARNING: no ffmpeg/ folder found - the app will rely on FFmpeg being on PATH.")
+for _logo in ("logo.png", "Logo.png"):
+    if os.path.isfile(_logo):
+        datas.append((_logo, "."))
+        break
 
 ICON = "icon.ico" if os.path.isfile("icon.ico") else None
 
