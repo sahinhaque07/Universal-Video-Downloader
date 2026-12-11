@@ -21,7 +21,8 @@ import subprocess
 import re
 import json
 import urllib.request
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urljoin, unquote
+import mimetypes
 import sys
 import math
 import wave
@@ -34,6 +35,8 @@ from kivy.factory import Factory
 from kivymd.uix.boxlayout import MDBoxLayout
 
 import yt_dlp
+
+APP_VERSION = "1.0.0"
 
 # Hide the black console window that would flash for every ffmpeg call on Windows
 _NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -93,6 +96,13 @@ class SideItem(ButtonBehavior, FloatLayout):
 class PageTitle(MDBoxLayout):
     icon = StringProperty("")
     text = StringProperty("")
+
+# yt-dlp logger that prints nothing (errors are still raised and shown in the Activity Log)
+class _SilentLogger:
+    def debug(self, msg): pass
+    def info(self, msg): pass
+    def warning(self, msg): pass
+    def error(self, msg): pass
 
 # Raised inside a running download when the user presses Stop on the queue
 class QueueStopped(Exception):
@@ -312,12 +322,12 @@ KV = '''
             SubHeading:
                 text: "APPLICATION"
             BodyLabel:
-                text: "Universal Video Downloader  -  Version 1.2"
+                text: "Universal Video Downloader  -  Version " + app.app_version
 
             SubHeading:
                 text: "WHAT IT DOES"
             BodyLabel:
-                text: "Saves videos, audio, playlists and image posts from YouTube, Instagram, Facebook, X (Twitter) and Pinterest, in the quality you choose."
+                text: "Saves videos, audio, playlists and image posts from YouTube, Instagram, Facebook, X (Twitter) and Pinterest - and media from almost any other website through the OTHERS tab - in the quality you choose."
 
             SubHeading:
                 text: "FEATURES"
@@ -333,6 +343,8 @@ KV = '''
                 text: "•  Cover art and metadata embedding"
             BodyLabel:
                 text: "•  Pinterest videos and image posts"
+            BodyLabel:
+                text: "•  OTHERS - paste a link from any other site: video, audio, image or file"
             BodyLabel:
                 text: "•  Capture - exact frames (JPG / PNG) at one or many timestamps, from any site"
             BodyLabel:
@@ -514,6 +526,11 @@ MDScreen:
                     icon: "pinterest"
                     text: "PINTEREST"
                     on_release: app.select_platform("pinterest")
+                SideItem:
+                    id: nav_others
+                    icon: "view-grid"
+                    text: "OTHERS"
+                    on_release: app.select_platform("others")
                 SideItem:
                     id: nav_capture
                     icon: "camera"
@@ -899,6 +916,8 @@ PLATFORMS = {
                       hint="Paste X / Twitter post link..."),
     "pinterest": dict(title="PINTEREST VIDEO DOWNLOADER", color="#E60023", icon="pinterest",
                       hint="Paste Pinterest pin (video or image) link..."),
+    "others":    dict(title="OTHERS MEDIA DOWNLOADER",    color="#4A8F7B", icon="view-grid",
+                      hint="Paste any video, audio or image link..."),
     "capture":   dict(title="CAPTURE VIDEO FRAMES",       color="#7C4DFF", icon="camera",
                       hint="Paste a video link from any site..."),
 }
@@ -906,7 +925,7 @@ PLATFORMS = {
 # Which websites belong to which tab (a link only works in its own tab)
 PLATFORM_NAMES = {
     "youtube": "YouTube", "instagram": "Instagram", "facebook": "Facebook",
-    "twitter": "X (Twitter)", "pinterest": "Pinterest", "capture": "Capture",
+    "twitter": "X (Twitter)", "pinterest": "Pinterest", "others": "Others", "capture": "Capture",
 }
 PLATFORM_DOMAINS = {
     "youtube":   ("youtube.com", "youtu.be", "youtube-nocookie.com"),
@@ -924,6 +943,7 @@ class App(MDApp):
     badge_is_x     = BooleanProperty(False)
     url_hint       = StringProperty("Paste YouTube video or playlist link...")
     thumb_source   = StringProperty("")      # local file of the thumbnail shown in the Activity Log ("" = none)
+    app_version    = StringProperty(APP_VERSION)
 
     def build(self):
         from kivy.lang import global_idmap
@@ -1094,6 +1114,9 @@ class App(MDApp):
         elif self.download_mode == "capture":       # leaving the CAPTURE tab
             self.download_mode = "video"
             self.select_mode("video")
+        elif self.download_mode == "direct" and (changed or key != "others"):   # direct files only exist in OTHERS
+            self.download_mode = "video"
+            self.select_mode("video")
         elif (is_pin and self.download_mode == "audio") or (not is_pin and self.download_mode == "image"):
             self.select_mode("video")
         elif changed:
@@ -1133,6 +1156,10 @@ class App(MDApp):
         self.log(f"• {msg}")
 
     def _download_label(self):
+        if self.download_mode == "direct":
+            kind = (self.info or {}).get("_direct_kind")
+            return {"image": "Download Image", "audio": "Download Audio",
+                    "video": "Download Video"}.get(kind, "Download File")
         return {"audio": "Download Audio", "image": "Download Image",
                 "capture": "Capture Frames"}.get(self.download_mode, "Download Video")
 
@@ -1184,12 +1211,32 @@ class App(MDApp):
                 ids.download_btn.text = "Capture Frames"
             Clock.schedule_once(_upd_cap)
             return
+        if mode == "direct":
+            # OTHERS tab, link is a plain file (image / document / ...): no video/audio choice
+            self.download_mode = "direct"
+
+            def _upd_direct(dt):
+                ids = self.root.ids
+                off = (get_color_from_hex("#3D3D3A"), get_color_from_hex("#C2C0B6"))
+                ids.btn_video.md_bg_color, ids.btn_video.text_color = off
+                ids.btn_audio.md_bg_color, ids.btn_audio.text_color = off
+                ids.quality_section_label.text = "DIRECT FILE - ORIGINAL QUALITY"
+                ids.quality_btn.text           = "Original"
+                ids.quality_btn.md_bg_color    = off[0]
+                ids.quality_btn.text_color     = off[1]
+                ids.download_btn.text          = self._download_label()
+            Clock.schedule_once(_upd_direct)
+            return
         if mode == "audio" and self.platform_key == "pinterest":
             self.set_status("Pinterest has videos and image posts only - no audio")
             return
         if mode == "image" and self.platform_key != "pinterest":
             return
         self.download_mode = mode
+        if self.info and self.info.get("_is_direct") and mode in ("video", "audio"):
+            self.log("This link is a plain file - Video / Audio choice does not apply")
+            self.download_mode = "direct"
+            return
         active_bg    = get_color_from_hex("#C2C0B6")
         inactive_bg  = get_color_from_hex("#3D3D3A")
         active_txt   = get_color_from_hex("#262624")
@@ -1225,6 +1272,9 @@ class App(MDApp):
     # ─── Dropdown ─────────────────────────────────────────────
     def open_menu(self):
         from kivymd.uix.menu import MDDropdownMenu
+        if self.download_mode == "direct":
+            self.set_status("Direct files are saved in their original quality")
+            return
         if self.download_mode in ("video", "capture"):
             if self.available_heights is None:
                 items = VIDEO_QUALITIES   # nothing fetched yet (or playlist) -> generic list
@@ -1273,6 +1323,7 @@ class App(MDApp):
             "quiet": True,
             "no_warnings": True,
             "noplaylist": True,
+            "logger": _SilentLogger(),
         }
         if self.ffmpeg:
             d = os.path.dirname(self.ffmpeg)
@@ -1498,6 +1549,338 @@ class App(MDApp):
         t = re.sub(r'[^\w\s-]', '', info.get("title") or "").strip()[:100]
         return t or f"pinterest_{info.get('id') or 'pin'}"
 
+    # ═════════════════════════════════════════════════════════
+    #  OTHERS  -  a link from any site that has no tab of its own
+    #  1) plain file (image / document / audio / video)  -> saved exactly as it is
+    #  2) a page or stream yt-dlp understands (1000+ sites) -> Video / Audio, quality, time range
+    #  3) anything else -> the page is scanned for og:video / <video> / og:image ...
+    # ═════════════════════════════════════════════════════════
+    _IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff",
+                   ".svg", ".ico", ".avif", ".heic")
+    _VIDEO_EXTS = (".mp4", ".webm", ".mkv", ".mov", ".avi", ".flv", ".m4v", ".3gp",
+                   ".wmv", ".mpg", ".mpeg")
+    _AUDIO_EXTS = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".flac", ".wma")
+    _FILE_EXTS  = (".pdf", ".zip", ".rar", ".7z", ".tar", ".gz", ".doc", ".docx", ".xls",
+                   ".xlsx", ".ppt", ".pptx", ".txt", ".csv", ".epub", ".json")
+    _DIRECT_LABELS  = {"image": "Image", "video": "Video file", "audio": "Audio file", "file": "File"}
+    _DEFAULT_EXT    = {"image": ".jpg", "video": ".mp4", "audio": ".mp3", "file": ".bin"}
+
+    @staticmethod
+    def _fmt_size(n):
+        try:
+            n = float(n)
+        except (TypeError, ValueError):
+            return ""
+        if n <= 0:
+            return ""
+        for unit in ("B", "KB", "MB", "GB"):
+            if n < 1024 or unit == "GB":
+                return f"{int(n)} B" if unit == "B" else f"{n:.1f} {unit}"
+            n /= 1024
+
+    @staticmethod
+    def _name_from_url(url):
+        parts = urlparse(url)
+        name  = unquote(os.path.basename(parts.path.rstrip("/")))
+        return name or (parts.hostname or "download")
+
+    @staticmethod
+    def _safe_filename(name):
+        return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name or "").strip(" .")
+
+    def _kind_from_ext(self, text):
+        """'image' | 'video' | 'audio' | 'file' | None from a file name or URL."""
+        if not text:
+            return None
+        path = urlparse(text).path if "://" in text else text
+        ext  = os.path.splitext(path.lower())[1]
+        if ext in self._IMAGE_EXTS: return "image"
+        if ext in self._VIDEO_EXTS: return "video"
+        if ext in self._AUDIO_EXTS: return "audio"
+        if ext in self._FILE_EXTS:  return "file"
+        return None
+
+    @staticmethod
+    def _kind_from_ctype(ctype):
+        """'image' | 'video' | 'audio' | 'page' | 'text' | 'file' | None from a Content-Type."""
+        c = (ctype or "").split(";")[0].strip().lower()
+        if not c:
+            return None
+        if c.startswith("image/"): return "image"
+        if c.startswith("video/"): return "video"
+        if c.startswith("audio/"): return "audio"
+        if c in ("text/html", "application/xhtml+xml", "application/vnd.apple.mpegurl",
+                 "application/x-mpegurl", "application/dash+xml"):
+            return "page"                    # web page or stream manifest -> yt-dlp
+        if c.startswith("text/") or c in ("application/json", "application/xml"):
+            return "text"
+        return "file"
+
+    def _probe_url(self, url, referer=None):
+        """Ask the server what is behind a link. -> dict(url, ctype, size, name) or None."""
+        headers = {"User-Agent": self._BROWSER_UA, "Accept": "*/*"}
+        if referer:
+            headers["Referer"] = referer
+        for method, extra in (("HEAD", {}), ("GET", {"Range": "bytes=0-0"})):
+            try:
+                req = urllib.request.Request(url, headers={**headers, **extra}, method=method)
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                    size  = 0
+                    cr = r.headers.get("Content-Range") or ""
+                    if "/" in cr and cr.rsplit("/", 1)[1].isdigit():
+                        size = int(cr.rsplit("/", 1)[1])
+                    elif (r.headers.get("Content-Length") or "").isdigit():
+                        size = int(r.headers["Content-Length"])
+                    try:
+                        name = r.headers.get_filename() or ""
+                    except Exception:
+                        name = ""
+                    return {"url": r.geturl(), "ctype": ctype, "size": size, "name": name}
+            except Exception:
+                continue
+        return None
+
+    def _make_direct_info(self, url, kind, probe, title=None, thumb=None):
+        """Info dict for a link that is saved as a plain file."""
+        probe = probe or {}
+        name  = probe.get("name") or self._name_from_url(url)
+        ext   = os.path.splitext(name)[1].lower()
+        if not ext or len(ext) > 6:
+            ext = mimetypes.guess_extension(probe.get("ctype") or "") or self._DEFAULT_EXT.get(kind, ".bin")
+            if ext in (".jpe", ".jpeg"):
+                ext = ".jpg"
+        stem  = self._safe_filename(title) if title else self._safe_filename(os.path.splitext(name)[0])
+        stem  = (stem or "download")[:150]
+        size  = probe.get("size") or 0
+        parts = urlparse(url)
+        if thumb is None and kind == "image" and ext not in (".svg", ".ico", ".heic") and size <= 7_000_000:
+            thumb = url
+        return {
+            "id":            None,
+            "title":         title or os.path.splitext(name)[0] or "download",
+            "uploader":      "",
+            "webpage_url":   url,
+            "thumbnail":     thumb,
+            "_is_direct":    True,
+            "_direct_kind":  kind,
+            "_direct_name":  stem + ext,
+            "_direct_size":  size,
+            "_direct_urls":  [url],
+            "_referer":      f"{parts.scheme}://{parts.hostname}/" if parts.hostname else None,
+        }
+
+    def _ytdlp_other_info(self, url):
+        """yt-dlp info for a page / stream / media link (first video if the page has several)."""
+        info = self._extract_info(url, download=False)
+        if info.get("_type") in ("playlist", "multi_video"):
+            entries = [e for e in (info.get("entries") or []) if e]
+            if not entries:
+                raise Exception("no media found")
+            if len(entries) > 1:
+                self.log(f"This page has {len(entries)} videos - using the first one")
+            first = entries[0]
+            if not (first.get("formats") or first.get("url")):
+                first = self._extract_info(first.get("webpage_url") or first.get("url"), download=False)
+            info = first
+        if not (info.get("formats") or info.get("url")):
+            raise Exception("no media found")
+        info["webpage_url"] = info.get("webpage_url") or url
+        info["title"]       = info.get("title") or self._name_from_url(url)
+        info["_is_other"]   = True
+        return info
+
+    @staticmethod
+    def _html_meta(page, prop):
+        p = re.escape(prop)
+        for pat in (rf"""<meta[^>]+(?:property|name)=["']{p}["'][^>]*content=["']([^"']+)""",
+                    rf"""<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["']{p}["']"""):
+            m = re.search(pat, page, re.I)
+            if m:
+                return unescape(m.group(1)).strip()
+        return None
+
+    def _scrape_media(self, url):
+        """Last resort: scan the page for a video / audio / image and return a direct-file info."""
+        req = urllib.request.Request(url, headers={"User-Agent": self._BROWSER_UA,
+                                                   "Accept-Language": "en-US,en;q=0.9"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            final = r.geturl()
+            page  = r.read(3_000_000).decode("utf-8", "ignore")
+
+        videos, audios, images, fallback_imgs = [], [], [], []
+
+        def add(lst, u):
+            if not u:
+                return
+            u = urljoin(final, unescape(u.strip()))
+            if u.startswith(("http://", "https://")) and u not in lst:
+                lst.append(u)
+
+        for prop in ("og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream"):
+            add(videos, self._html_meta(page, prop))
+        for prop in ("og:audio:secure_url", "og:audio:url", "og:audio"):
+            add(audios, self._html_meta(page, prop))
+        for prop in ("og:image:secure_url", "og:image:url", "og:image", "twitter:image", "twitter:image:src"):
+            add(images, self._html_meta(page, prop))
+        junk = re.compile(r'sprite|icon|logo|pixel|tracking|spacer|blank|avatar|emoji', re.I)
+        for m in re.finditer(r'<(video|audio|source|img)\b[^>]*>', page, re.I):
+            tag   = m.group(1).lower()
+            attrs = {k.lower(): v for k, v in re.findall(r"""([\w:-]+)\s*=\s*["']([^"']*)["']""", m.group(0))}
+            src   = attrs.get("src") or attrs.get("data-src")
+            if not src or src.startswith(("data:", "blob:")):
+                continue
+            if tag == "video":
+                add(videos, src)
+            elif tag == "audio":
+                add(audios, src)
+            elif tag == "source":
+                t = (attrs.get("type") or "").lower()
+                if t.startswith("video/"):   add(videos, src)
+                elif t.startswith("audio/"): add(audios, src)
+            elif tag == "img" and len(fallback_imgs) < 8 and not junk.search(src):
+                add(fallback_imgs, src)
+
+        title = self._html_meta(page, "og:title")
+        if not title:
+            m = re.search(r"<title[^>]*>(.*?)</title>", page, re.I | re.S)
+            title = re.sub(r"\s+", " ", unescape(m.group(1))).strip() if m else ""
+        title = title[:150] or None
+        parts   = urlparse(final)
+        referer = f"{parts.scheme}://{parts.hostname}/" if parts.hostname else None
+
+        for cands, want in ((videos, "video"), (audios, "audio"), (images, "image"), (fallback_imgs, "image")):
+            for u in cands[:4]:
+                pr = self._probe_url(u, referer=referer)
+                if not pr:
+                    continue
+                k = self._kind_from_ctype(pr["ctype"])
+                if k in (None, "file", "text"):
+                    k = self._kind_from_ext(pr["url"]) or k
+                if k == want:
+                    info = self._make_direct_info(pr["url"], want, pr, title=title,
+                                                  thumb=(images[0] if images else None) if want != "image" else None)
+                    info["_referer"] = referer
+                    info["webpage_url"] = final
+                    return info
+        raise Exception("no media found")
+
+    def _fetch_other_info(self, url):
+        """Work out what an OTHERS link is and return an info dict for it."""
+        url   = self._capture_url(url)
+        probe = self._probe_url(url)
+        final = probe["url"] if probe else url
+        kind  = self._kind_from_ctype(probe["ctype"]) if probe else None
+        ext_kind = self._kind_from_ext(final) or (self._kind_from_ext(probe.get("name")) if probe else None)
+        if kind in (None, "file", "text") and ext_kind:      # no / vague Content-Type -> trust the extension
+            kind = ext_kind
+        if kind == "text":
+            kind = "file"
+
+        if kind in ("image", "file"):                         # plain file -> save it as it is
+            return self._make_direct_info(final, kind, probe)
+
+        err = serr = ""
+        try:                                                  # page, stream or media file -> yt-dlp
+            return self._ytdlp_other_info(url)
+        except Exception as e:
+            err = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).replace("ERROR: ", "").strip()
+        if kind in ("video", "audio"):                        # a media file yt-dlp could not open
+            return self._make_direct_info(final, kind, probe)
+        try:                                                  # last resort: look inside the page
+            return self._scrape_media(url)
+        except Exception as e:
+            serr = re.sub(r"\x1b\[[0-9;]*m", "", str(e)).strip()
+        msg = "No downloadable media found on this link"
+        clue = next((x for x in (err, serr) if x and "Unsupported URL" not in x and x != "no media found"), "")
+        if clue:
+            msg += f" ({clue[:160]})"
+        raise Exception(msg)
+
+    def _download_other_video(self, path, info, show_dialog=True):
+        """OTHERS: video through yt-dlp in one go (works for streams with or without audio)."""
+        quality = self._quality_text()
+        try:
+            height = int(quality.replace("p", ""))
+        except ValueError:
+            height, quality = None, "Best"
+        video_url  = self._video_url_for(info)
+        title      = re.sub(r"[^\w\s-]", "", info.get("title") or "").strip()[:100] or "video"
+        time_range = self._parse_range(self._range_text())
+        if height:
+            selector = f"bestvideo*[height<={height}]+bestaudio/best[height<={height}]/best"
+        else:
+            selector = "bestvideo*+bestaudio/best"
+
+        self.set_status(f"Downloading video ({quality})…")
+        self.set_progress(0)
+        template = os.path.join(path, f"{title}.%(ext)s")
+        out = self._ytdlp_download(video_url, selector, template, time_range,
+                                   extra_opts={"merge_output_format": "mp4"})
+        self.set_progress(100)
+        self.set_status("Download complete ✓")
+        self.log(f"Saved : {out}")
+        if show_dialog:
+            Clock.schedule_once(lambda dt: self._show_done_dialog("video", quality, path), 0.3)
+            Clock.schedule_once(lambda dt: setattr(self.root.ids.pct_label, "text", ""), 0.4)
+
+    def _download_direct(self, path, info, show_dialog=True):
+        """OTHERS: save a plain file (image / audio / video / document) exactly as it is."""
+        kind = info.get("_direct_kind", "file")
+        self.set_status(f"Downloading {kind}…")
+        self.set_progress(0)
+        dest     = self._unique_path(os.path.join(path, info.get("_direct_name") or "download"))
+        referer  = info.get("_referer")
+        out, last_err = None, None
+        for u in (info.get("_direct_urls") or [info.get("webpage_url")]):
+            try:
+                self._http_download(u, dest, referer=referer)
+                if os.path.getsize(dest) == 0:
+                    raise Exception("the server sent an empty file")
+                out = dest
+                break
+            except Exception as e:
+                last_err = e
+                try:
+                    if os.path.exists(dest):
+                        os.remove(dest)
+                except Exception:
+                    pass
+        if not out:
+            raise Exception(f"Download failed: {last_err}")
+
+        self.set_progress(100)
+        self.set_status(f"{kind.capitalize()} saved ✓")
+        self.log(f"Saved : {out}")
+        if show_dialog:
+            size = self._fmt_size(os.path.getsize(out))
+            label = "Original" + (f" ({size})" if size else "")
+            Clock.schedule_once(
+                lambda dt: self._show_done_dialog(kind if kind in ("image", "audio", "video") else "file",
+                                                  label, path), 0.3)
+            Clock.schedule_once(lambda dt: setattr(self.root.ids.pct_label, "text", ""), 0.4)
+
+    def _queue_others_one(self, url, path, mode, quality):
+        """Queue: fetch + download one OTHERS link with the routines above."""
+        url  = self._capture_url(url)
+        info = self._fetch_other_info(url)
+        self.info = info
+        self.log(f"Title    : {info.get('title') or '(untitled)'}")
+        if info.get("_is_direct"):
+            self._mode_override    = "direct"
+            self._quality_override = "Original"
+            self._download_direct(path, info, show_dialog=False)
+            return
+        eff     = "audio" if mode == "audio" else "video"
+        heights = self._heights_from_info(info)
+        self.available_heights = heights
+        self._mode_override    = eff
+        self._quality_override = self._queue_quality(eff, quality, heights)
+        if eff == "audio":
+            self._download_audio(path, info, show_dialog=False)
+        else:
+            self._download_other_video(path, info, show_dialog=False)
+
     # ─── Link / platform check ────────────────────────────────
     @staticmethod
     def _detect_platform(url):
@@ -1522,6 +1905,19 @@ class App(MDApp):
                 return True
             self.set_status("Error: paste a valid video link")
             return False
+        if self.platform_key == "others":           # OTHERS: any site that has no tab of its own
+            u = url.strip()
+            host = (urlparse(u if "://" in u else "https://" + u).hostname or "")
+            actual = self._detect_platform(u)
+            if actual:
+                name = PLATFORM_NAMES[actual]
+                self.set_status(f"Error: this is a {name} link - paste it in the {name.upper()} tab")
+                self.root.ids.url.text = ""
+                return False
+            if "." in host and " " not in u:
+                return True
+            self.set_status("Error: paste a valid link")
+            return False
         actual = self._detect_platform(url)
         if actual == self.platform_key:
             return True
@@ -1544,7 +1940,7 @@ class App(MDApp):
             return
         if not self._check_link(url):
             return
-        if self.platform_key == "capture":
+        if self.platform_key in ("capture", "others"):
             url = self._capture_url(url)
         self.set_status("Fetching info…")
         self._clear_thumb()                     # forget the previous link's thumbnail
@@ -1568,7 +1964,7 @@ class App(MDApp):
 
     def _fetch_info(self, url):
         try:
-            if self._is_playlist_url(url) and self.platform_key != "capture":
+            if self._is_playlist_url(url) and self.platform_key not in ("capture", "others"):
                 self.is_playlist   = True
                 self.available_heights = None
                 pl = self._extract_info(
@@ -1603,10 +1999,18 @@ class App(MDApp):
             else:
                 self.is_playlist    = False
                 self.playlist_info  = None
-                is_pin = self._is_pinterest_url(url) and self.platform_key != "capture"
+                is_pin   = self._is_pinterest_url(url) and self.platform_key != "capture"
+                is_other = (self.platform_key == "others")
                 self.image_options = None
                 if is_pin:
                     info = self._fetch_pinterest_info(url)
+                elif is_other:
+                    info = self._info_cache.get(url)          # same link again -> instant
+                    if info is None:
+                        info = self._fetch_other_info(url)
+                        if len(self._info_cache) >= 20:
+                            self._info_cache.pop(next(iter(self._info_cache)))
+                        self._info_cache[url] = info
                 else:
                     info = self._info_cache.get(url)          # same link again -> instant
                     if info is None:
@@ -1616,6 +2020,19 @@ class App(MDApp):
                         self._info_cache[url] = info
                 self.info = info
                 self._maybe_show_thumbnail(info)
+
+                if info.get("_is_direct"):                      # OTHERS: plain image / audio / video / file
+                    self.available_heights = None
+                    self.log(f"Title    : {info.get('title') or '(untitled)'}")
+                    self.log(f"Type     : {self._DIRECT_LABELS.get(info['_direct_kind'], 'File')}")
+                    if info.get("_direct_size"):
+                        self.log(f"Size     : {self._fmt_size(info['_direct_size'])}")
+                    self.log("Quality  : Original (saved exactly as it is)")
+                    self.select_mode("direct")
+                    self.set_status(f"Ready to download {info['_direct_kind']}")
+                    return
+                if is_other and self.download_mode == "direct":   # previous link was a plain file
+                    self.select_mode("video")
 
                 if info.get("_is_image"):
                     self.available_heights = None
@@ -1641,7 +2058,7 @@ class App(MDApp):
                 dur = int(info.get("duration") or 0)
                 mins, secs = divmod(dur, 60)
                 self.log(f"Title    : {info.get('title', '')}")
-                self.log(f"Author   : {info.get('uploader', '')}")
+                self.log(f"Author   : {info.get('uploader') or ''}")
                 self.log(f"Duration : {mins}m {secs:02d}s")
 
                 heights = self._heights_from_info(info)
@@ -1802,6 +2219,10 @@ class App(MDApp):
         try:
             if self.is_playlist:
                 self._download_playlist(path)
+            elif self.info and self.info.get("_is_direct"):
+                self._download_direct(path, self.info)
+            elif self.info and self.info.get("_is_other") and self._mode() != "audio":
+                self._download_other_video(path, self.info)
             elif self.info and self.info.get("_is_image"):
                 self._download_pinterest_image(path, self.info)
             elif self.info and self.info.get("_is_pinterest"):
@@ -2317,8 +2738,11 @@ class App(MDApp):
             Clock.schedule_once(lambda dt: self._show_done_dialog("video", quality, path), 0.3)
             Clock.schedule_once(lambda dt: setattr(self.root.ids.pct_label, "text", ""), 0.4)
 
-    def _http_download(self, url, dest):
-        req = urllib.request.Request(url, headers={"User-Agent": self._BROWSER_UA})
+    def _http_download(self, url, dest, referer=None):
+        headers = {"User-Agent": self._BROWSER_UA}
+        if referer:
+            headers["Referer"] = referer
+        req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=30) as r, open(dest, "wb") as f:
             total = int(r.headers.get("Content-Length") or 0)
             done  = 0
@@ -2740,7 +3164,7 @@ class App(MDApp):
         from kivymd.uix.label     import MDLabel, MDIcon
         from kivy.metrics import dp
 
-        type_labels = {"video": "VIDEO", "audio": "AUDIO", "playlist": "PLAYLIST", "image": "IMAGE", "queue": "QUEUE", "capture": "FRAMES"}
+        type_labels = {"video": "VIDEO", "audio": "AUDIO", "playlist": "PLAYLIST", "image": "IMAGE", "queue": "QUEUE", "capture": "FRAMES", "file": "FILE"}
         label = type_labels.get(media_type, media_type.upper())
 
         content = MDBoxLayout(orientation="vertical", spacing=dp(10),
@@ -2873,8 +3297,9 @@ class App(MDApp):
     # ═════════════════════════════════════════════════════════
     #  QUEUE  -  "Add To Queue" button + drag & drop of a .txt
     # ═════════════════════════════════════════════════════════
-    def _normalize_link(self, text):
-        """Text -> clean link of a supported site, or None."""
+    def _normalize_link(self, text, allow_any=False):
+        """Text -> clean link of a supported site, or None.
+        allow_any=True (OTHERS tab) also accepts a link from any other website."""
         text = (text or "").strip()
         if not text:
             return None
@@ -2883,9 +3308,15 @@ class App(MDApp):
             url = m.group(0).rstrip("),;'\"")
         else:
             url = "https://" + text.split()[0]
-        return url if self._detect_platform(url) else None
+        if self._detect_platform(url):
+            return url
+        if allow_any:
+            host = (urlparse(url).hostname or "")
+            if "." in host:
+                return url
+        return None
 
-    def _parse_links_file(self, fname):
+    def _parse_links_file(self, fname, allow_any=False):
         """Read a .txt file (one link per line) -> (valid_links, ignored_count).
         Blank lines and lines starting with # are skipped."""
         with open(fname, "r", encoding="utf-8-sig", errors="replace") as f:
@@ -2895,7 +3326,7 @@ class App(MDApp):
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
-            url = self._normalize_link(line)
+            url = self._normalize_link(line, allow_any)
             if url:
                 links.append(url)
             else:
@@ -2931,7 +3362,7 @@ class App(MDApp):
         if not text:
             self.set_status("Paste a link first, then press Add To Queue")
             return
-        url = self._normalize_link(text)
+        url = self._normalize_link(text, allow_any=(self.platform_key == "others"))
         if not url:
             self.set_status("Error: not a valid link")
             return
@@ -2966,7 +3397,7 @@ class App(MDApp):
             self.set_status("Drop a .txt file with one link per line")
             return
         try:
-            links, ignored = self._parse_links_file(path)
+            links, ignored = self._parse_links_file(path, allow_any=(self.platform_key == "others"))
         except Exception as e:
             self.set_status(f"Error: could not read file ({e})")
             return
@@ -3117,9 +3548,7 @@ class App(MDApp):
     def _queue_download_one(self, url, path, mode, quality):
         """Fetch info for one queued link and download it with the same
         routines the normal Download button uses."""
-        platform = self._detect_platform(url)
-        if not platform:
-            raise Exception("Not a supported link")
+        platform = self._detect_platform(url) or "others"   # links without a tab belong to OTHERS
 
         self.info = self.playlist_info = None
         self.is_playlist       = False
@@ -3127,6 +3556,11 @@ class App(MDApp):
         self.image_options     = None
         self._mode_override    = None
         self._quality_override = None
+
+        # ── OTHERS (any other website) ──
+        if platform == "others":
+            self._queue_others_one(url, path, mode, quality)
+            return
 
         # ── playlist ──
         if self._is_playlist_url(url):
