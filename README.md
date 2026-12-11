@@ -2,6 +2,8 @@
 
 # Universal Video Downloader
 
+**Version 1.0.0**
+
 **A desktop media downloader for videos, playlists, audio, images, and video frames.**
 
 Built with Python, Kivy, KivyMD, Pillow, and yt-dlp.
@@ -27,7 +29,7 @@ Grab the latest build from the [Releases](../../releases) page:
 - **UniversalVideoDownloader-Setup.exe** – installer (recommended).
 - **UniversalVideoDownloader-Windows.zip** – portable version; unzip and run `Universal Video Downloader.exe`.
 
-FFmpeg is bundled, so nothing else needs to be installed. To build it yourself, push a tag such as `v1.0.1` (or run the **Build Windows app** workflow manually from the Actions tab).
+FFmpeg is bundled, so nothing else needs to be installed. To build it yourself, push a tag such as `v1.0.0` (or run the **Build Windows app** workflow manually from the Actions tab).
 
 ## Features
 
@@ -37,6 +39,7 @@ FFmpeg is bundled, so nothing else needs to be installed. To build it yourself, 
 - **Audio:** Extract audio as MP3 or WAV on supported sources.
 - **Playlists:** Download supported playlists.
 - **Pinterest:** Download video pins and image pins.
+- **Others:** Paste a link from any other website and download the video, audio, image or file behind it.
 - **Frame capture:** Save one or more frames from a video as JPG or PNG images.
 
 ### Supported platform tabs
@@ -48,6 +51,7 @@ FFmpeg is bundled, so nothing else needs to be installed. To build it yourself, 
 | Facebook | Supported videos |
 | X (Twitter) | Supported video posts |
 | Pinterest | Video and image pins |
+| Others | Any other site: videos and audio (via yt-dlp), direct image / audio / video / document links, and images found on web pages |
 | Capture | Video frames from yt-dlp-supported sources |
 
 > Availability depends on the source, yt-dlp extractor support, access restrictions, and the media provided by the website. Some links may require authentication or may not be downloadable.
@@ -196,6 +200,18 @@ python main_10.py
 4. Start the queue with the main download button.
 
 You can also drop a `.txt` file into the application window. Put one URL on each line. Lines starting with `#` and blank lines are skipped.
+
+### Using the OTHERS tab
+
+1. Select **OTHERS** in the sidebar (below Pinterest).
+2. Paste any link that does not belong to the YouTube, Instagram, Facebook, X or Pinterest tabs.
+3. Press **Get Info**. The app detects what the link is:
+   - **A video or audio page / stream** (any site yt-dlp supports): choose **Video** or **Audio**, a quality or format, and an optional time range.
+   - **A direct file link** (image, audio, video, PDF, ZIP, ...): it is saved exactly as it is, in original quality.
+   - **A web page with a picture or media but no extractor**: the page is scanned and the main video, audio or image is saved.
+4. Choose a folder and press the download button. **Add To Queue** and `.txt` drag-and-drop also work in this tab.
+
+Links from the five main platforms are redirected to their own tab with a message.
 
 ### Capturing video frames
 
