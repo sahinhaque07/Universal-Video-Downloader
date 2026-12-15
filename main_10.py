@@ -338,6 +338,8 @@ KV = '''
             BodyLabel:
                 text: "•  Playlists - songs you already have are skipped"
             BodyLabel:
+                text: "•  Playlist items - download only some videos, e.g. 11-20 or last 10"
+            BodyLabel:
                 text: "•  Optional time range clipping"
             BodyLabel:
                 text: "•  Cover art and metadata embedding"
@@ -739,7 +741,7 @@ MDScreen:
                     FlatBtn:
                         id: path_btn
                         size_hint: .5, 1
-                        text: "G:/Download Video"
+                        text: "Downloads"
                         font_size: ssp(16)
 
                     FlatBtn:
@@ -896,12 +898,36 @@ AUDIO_FORMATS   = ["MP3", "WAV"]
 # Overall UI size. 1.0 = full size; lower = smaller (e.g. 0.8). Applies to all dp/sp sizes.
 UI_SCALE = 0.85
 
+def default_downloads_dir():
+    """The Downloads folder of the current Windows user (e.g. C:\\Users\\HP\\Downloads)."""
+    if sys.platform == "win32":
+        try:                                    # real location, even if Downloads was moved
+            import ctypes, uuid
+            from ctypes import wintypes
+
+            class _GUID(ctypes.Structure):
+                _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
+                            ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
+            guid = _GUID.from_buffer_copy(uuid.UUID("374DE290-123F-4565-9164-39C4925E467B").bytes_le)
+            buf = ctypes.c_wchar_p()
+            fn = ctypes.windll.shell32.SHGetKnownFolderPath
+            fn.argtypes = [ctypes.POINTER(_GUID), wintypes.DWORD, wintypes.HANDLE,
+                           ctypes.POINTER(ctypes.c_wchar_p)]
+            if fn(ctypes.byref(guid), 0, None, ctypes.byref(buf)) == 0 and buf.value:
+                path = buf.value
+                ctypes.windll.ole32.CoTaskMemFree(buf)
+                return path
+        except Exception:
+            pass
+    return os.path.join(os.path.expanduser("~"), "Downloads")
+
+
 # Saved user preferences (Settings page). Stored in ~/.universal_video_downloader.json
 DEFAULT_PREFS = {
     "sound":           True,
     "embed_thumbnail": True,
     "queue_enabled":   True,
-    "default_folder":  "G:/Download Video",
+    "default_folder":  default_downloads_dir(),
 }
 PREFS_FILE = os.path.join(os.path.expanduser("~"), ".universal_video_downloader.json")
 
@@ -976,6 +1002,7 @@ class App(MDApp):
         self.platform_key   = "youtube"
         self._urls          = {}     # link typed in each platform tab (so tabs never show each other's link)
         self.prefs          = self._load_prefs()
+        self._download_dir  = self._valid_folder(self.prefs.get("default_folder"))   # real path (the button shows only its name)
         self.queue_items    = []     # [{"url", "row", "status"}, ...] loaded from a text file
         self._queue_running = False
         self._queue_stop    = False
@@ -988,12 +1015,14 @@ class App(MDApp):
         self.capture_format    = "jpg"  # CAPTURE tab: "jpg" or "png"
         self._capturing        = False  # a capture is running
         self._ranges           = {}     # timestamps box remembered for the CAPTURE tab / the other tabs
+        self._items_mode       = False  # True while the range box is used as "PLAYLIST ITEMS"
+        self._ranges_pl        = {}     # remembers the time-range text / playlist-items text separately
         root = Builder.load_string(KV)
         self._init_pages(root)
         return root
 
     def on_start(self):
-        self.root.ids.path_btn.text = self.prefs.get("default_folder", DEFAULT_PREFS["default_folder"])
+        self._set_path(self._download_dir)
         self._refresh_prefs_ui()
         Window.bind(on_drop_file=self._on_drop_file)            # drag & drop a .txt of links
         Clock.schedule_interval(lambda dt: self._sync_download_btn(), 0.4)
@@ -1063,12 +1092,36 @@ class App(MDApp):
             lambda dt: setattr(self.root.ids.log_scroll, "scroll_y", 0), 0.05
         )
 
+    # ─── Download folder ──────────────────────────────────────
+    @staticmethod
+    def _valid_folder(folder):
+        """Saved folder if it (or its parent) still exists, otherwise the PC's Downloads folder."""
+        if folder:
+            norm = os.path.normpath(folder)
+            if os.path.isdir(norm) or os.path.isdir(os.path.dirname(norm)):
+                return folder
+        return default_downloads_dir()
+
+    @staticmethod
+    def _folder_label(folder):
+        norm = os.path.normpath(folder or "")
+        return os.path.basename(norm) or norm or "Downloads"
+
+    def _get_path(self):
+        return (self._download_dir or "").strip()
+
+    def _set_path(self, folder):
+        """Remember the real folder; the button shows only its name (e.g. Downloads)."""
+        self._download_dir = folder
+        self.root.ids.path_btn.text = self._folder_label(folder)
+
     # ─── Platform sidebar ─────────────────────────────────────
     def select_platform(self, key):
         self.show_page("downloader")
         changed = (key != self.platform_key)
         if changed:
             ids = self.root.ids
+            self._set_items_mode(False)                    # playlist items belong to the old link
             self._urls[self.platform_key] = ids.url.text   # remember this tab's link
             ids.url.text = self._urls.get(key, "")         # show only this tab's own link
             if self.platform_key == "capture" or key == "capture":
@@ -1104,9 +1157,7 @@ class App(MDApp):
             ids.mode_label.text = "CHOOSE IMAGE FORMAT (JPG OR PNG)"
         else:
             ids.mode_label.text = "CHOOSE BETWEEN VIDEO OR IMAGE" if is_pin else "CHOOSE BETWEEN VIDEO OR AUDIO"
-        ids.range_label.text     = "TIMESTAMPS (SEPARATE WITH COMMAS)" if is_cap else "TIME RANGE (OPTIONAL)"
-        ids.time_range.hint_text = ("e.g. 00:45, 01:20, 1:02:10.5  (one frame per timestamp)" if is_cap
-                                    else "e.g. 01:20 - 01:50  (leave empty for full video)")
+        self._apply_range_labels()
         self._apply_queue_pref()                    # Add To Queue is hidden in the CAPTURE tab
         if is_cap:
             if changed or self.download_mode != "capture":
@@ -1183,6 +1234,74 @@ class App(MDApp):
 
     def _quality_text(self):
         return self._quality_override or self.root.ids.quality_btn.text.strip()
+
+    def _apply_range_labels(self):
+        """Label + hint of the box under the link: time range / timestamps / playlist items."""
+        ids = self.root.ids
+        if self.platform_key == "capture":
+            ids.range_label.text     = "TIMESTAMPS (SEPARATE WITH COMMAS)"
+            ids.time_range.hint_text = "e.g. 00:45, 01:20, 1:02:10.5  (one frame per timestamp)"
+        elif self._items_mode:
+            ids.range_label.text     = "PLAYLIST ITEMS (OPTIONAL)"
+            ids.time_range.hint_text = "e.g. 11-20  |  last 10  |  skip 10  (empty = all new videos)"
+        else:
+            ids.range_label.text     = "TIME RANGE (OPTIONAL)"
+            ids.time_range.hint_text = "e.g. 01:20 - 01:50  (leave empty for full video)"
+
+    def _set_items_mode(self, on):
+        """For a playlist link the box under the link selects playlist items instead of a time range."""
+        on = bool(on) and self.platform_key != "capture"
+        if on == self._items_mode:
+            return
+        ids = self.root.ids
+        self._ranges_pl["items" if not on else "time"] = ids.time_range.text
+        self._items_mode = on
+        ids.time_range.text = self._ranges_pl.get("items" if on else "time", "")
+        self._apply_range_labels()
+
+    def _items_text(self):
+        return "" if (self._queue_running or not self._items_mode) else self.root.ids.time_range.text
+
+    @staticmethod
+    def _parse_items(spec, total):
+        """'11-20', 'last 10', 'skip 10', 'first 5', '3, 5, 8-12' -> sorted 1-based positions ('' = all)."""
+        text = (spec or "").strip().lower()
+        if not text:
+            return list(range(1, total + 1))
+        picked = set()
+        usage = "Playlist items: use e.g. 11-20, last 10, skip 10, first 5 or 3, 5, 8-12"
+        for part in re.split(r"[,;]", text):
+            part = part.strip()
+            if not part:
+                continue
+            m = re.fullmatch(r"(?:last|latest|newest)\s*(\d+)", part)
+            if m:
+                picked.update(range(max(1, total - int(m.group(1)) + 1), total + 1))
+                continue
+            m = re.fullmatch(r"(?:skip|after)\s*(\d+)", part)
+            if m:
+                picked.update(range(int(m.group(1)) + 1, total + 1))
+                continue
+            m = re.fullmatch(r"(?:first|top|oldest)\s*(\d+)", part)
+            if m:
+                picked.update(range(1, min(int(m.group(1)), total) + 1))
+                continue
+            m = re.fullmatch(r"(\d*)\s*(?:-|–|to)\s*(\d*)", part)
+            if m and (m.group(1) or m.group(2)):
+                a = int(m.group(1)) if m.group(1) else 1
+                b = int(m.group(2)) if m.group(2) else total
+                if a > b:
+                    raise ValueError(f"Playlist items: '{part}' - start is bigger than end")
+                picked.update(range(max(a, 1), min(b, total) + 1))
+                continue
+            if part.isdigit():
+                picked.add(int(part))
+                continue
+            raise ValueError(usage)
+        picked = {n for n in picked if 1 <= n <= total}
+        if not picked:
+            raise ValueError(f"Playlist items: nothing matches - this playlist has {total} video(s)")
+        return sorted(picked)
 
     def _range_text(self):
         # the time range box applies to single downloads only, not to the queue
@@ -1973,11 +2092,12 @@ class App(MDApp):
                 )
                 self.playlist_info = pl
                 self.info           = None
+                Clock.schedule_once(lambda dt: self._set_items_mode(True))
                 self._maybe_show_thumbnail(pl)
                 entries = [e for e in (pl.get("entries") or []) if e]
                 count   = len(entries)
 
-                path         = self.root.ids.path_btn.text.strip()
+                path         = self._get_path()
                 playlist_dir = self._resolve_playlist_dir(path, pl.get("title") or "Playlist")
                 downloaded     = self._load_history(playlist_dir)
                 downloaded_ids = set(downloaded.keys())
@@ -1990,6 +2110,7 @@ class App(MDApp):
                 self.log(f"Total Playlist Songs : {count}")
                 self.log(f"Already Downloaded   : {already}")
                 self.log(f"New                  : {new_count}")
+                self.log("Tip      : type PLAYLIST ITEMS (e.g. 11-20 or last 10) to download only some of them")
                 self.set_status(f"Playlist ready — {new_count} new / {count} total")
                 def _lbl(dt):
                     ids = self.root.ids
@@ -1999,6 +2120,7 @@ class App(MDApp):
             else:
                 self.is_playlist    = False
                 self.playlist_info  = None
+                Clock.schedule_once(lambda dt: self._set_items_mode(False))
                 is_pin   = self._is_pinterest_url(url) and self.platform_key != "capture"
                 is_other = (self.platform_key == "others")
                 self.image_options = None
@@ -2210,7 +2332,7 @@ class App(MDApp):
         threading.Thread(target=self.download, daemon=True).start()
 
     def download(self):
-        path = self.root.ids.path_btn.text
+        path = self._get_path()
         try:
             os.makedirs(path, exist_ok=True)
         except Exception as e:
@@ -2424,23 +2546,30 @@ class App(MDApp):
 
         downloaded     = self._load_history(playlist_dir)   # {video_id: title}
         downloaded_ids = set(downloaded.keys())
-        new_urls = [u for u, vid in zip(urls, ids) if vid not in downloaded_ids]
-        skipped  = total - len(new_urls)
+
+        spec     = self._items_text().strip()
+        selected = self._parse_items(spec, total)            # ValueError -> shown as an error
+        chosen   = set(selected)
+        if spec:
+            self.log(f"Playlist items : {spec}  ->  {len(selected)} of {total} video(s)")
+        new_urls = [u for i, (u, vid) in enumerate(zip(urls, ids), start=1)
+                    if i in chosen and vid not in downloaded_ids]
+        skipped  = len(selected) - len(new_urls)
 
         if skipped > 0:
             self.log(f"Already downloaded : {skipped} song(s) — skipping")
         if not new_urls:
             self.set_status("Everything is up to date — nothing new to download ✓")
-            self.log(f"All {total} song(s) already in: {playlist_dir}")
+            self.log(f"All {len(selected)} selected song(s) already in: {playlist_dir}")
             if show_dialog:
                 Clock.schedule_once(
                     lambda dt: self._show_done_dialog(
-                        "playlist", f"0 new  |  {total} already downloaded", playlist_dir
+                        "playlist", f"0 new  |  {len(selected)} already downloaded", playlist_dir
                     ), 0.3
                 )
             return
 
-        self.log(f"New songs to download : {len(new_urls)} of {total}")
+        self.log(f"New songs to download : {len(new_urls)} of {len(selected)}")
 
         self._pl_total = len(new_urls)
         failed = []
@@ -2935,7 +3064,7 @@ class App(MDApp):
         threading.Thread(
             target=self._capture_worker,
             args=(self._capture_url(url), stamps, self.capture_format,
-                  self._quality_text(), ids.path_btn.text.strip()),
+                  self._quality_text(), self._get_path()),
             daemon=True).start()
 
     def _capture_worker(self, url, stamps, ext, quality, path):
@@ -3083,7 +3212,7 @@ class App(MDApp):
             self.prefs["default_folder"] = folder
             self._save_prefs()
             self._refresh_prefs_ui()
-            self.root.ids.path_btn.text = folder
+            self._set_path(folder)
 
     # ─── Completion sound ─────────────────────────────────────
     def _make_chime(self):
@@ -3245,6 +3374,7 @@ class App(MDApp):
         self.queue_items = []                   # Reset also empties the queue
         self._urls = {}
         self._ranges = {}
+        self._ranges_pl = {}
         self.capture_format = "jpg"
         self.info          = None
         self.playlist_info = None
@@ -3259,6 +3389,8 @@ class App(MDApp):
 
         def _update(dt):
             ids = self.root.ids
+            self._set_items_mode(False)
+            self._ranges_pl = {}
             ids.url.text                   = ""
             ids.time_range.text            = ""
             ids.btn_video.md_bg_color      = get_color_from_hex("#C2C0B6")
@@ -3272,7 +3404,7 @@ class App(MDApp):
             ids.get_info_btn.md_bg_color   = get_color_from_hex("#3D3D3A")
             ids.get_info_btn.text_color    = get_color_from_hex("#C2C0B6")
             ids.download_btn.text          = "Download Video"
-            ids.path_btn.text              = self.prefs.get("default_folder", DEFAULT_PREFS["default_folder"])
+            self._set_path(self._valid_folder(self.prefs.get("default_folder")))
             ids.progress.value             = 0
             ids.pct_label.text             = ""
             ids.log.text                   = ""
@@ -3291,7 +3423,7 @@ class App(MDApp):
         root.destroy()
         if folder:
             Clock.schedule_once(
-                lambda dt: setattr(self.root.ids.path_btn, "text", folder)
+                lambda dt: self._set_path(folder)
             )
 
     # ═════════════════════════════════════════════════════════
@@ -3449,7 +3581,7 @@ class App(MDApp):
         ids     = self.root.ids
         mode    = self.download_mode           # settings currently shown on the tab
         quality = ids.quality_btn.text.strip()
-        path    = ids.path_btn.text.strip()
+        path    = self._get_path()
         self._queue_running = True
         self._queue_stop    = False
         threading.Thread(target=self._run_queue, args=(mode, quality, path),
