@@ -336,7 +336,7 @@ KV = '''
             BodyLabel:
                 text: "•  Audio as MP3 or WAV (YouTube, Instagram, Facebook, X)"
             BodyLabel:
-                text: "•  Playlists - songs you already have are skipped"
+                text: "•  Playlists - downloaded newest first; songs you already have are skipped"
             BodyLabel:
                 text: "•  Playlist items - download only some videos, e.g. 11-20 or last 10"
             BodyLabel:
@@ -928,6 +928,7 @@ DEFAULT_PREFS = {
     "embed_thumbnail": True,
     "queue_enabled":   True,
     "default_folder":  default_downloads_dir(),
+    "last_folder":     "",      # last folder chosen with Browse (remembered between runs)
 }
 PREFS_FILE = os.path.join(os.path.expanduser("~"), ".universal_video_downloader.json")
 
@@ -1002,7 +1003,7 @@ class App(MDApp):
         self.platform_key   = "youtube"
         self._urls          = {}     # link typed in each platform tab (so tabs never show each other's link)
         self.prefs          = self._load_prefs()
-        self._download_dir  = self._valid_folder(self.prefs.get("default_folder"))   # real path (the button shows only its name)
+        self._download_dir  = self._valid_folder(self.prefs.get("last_folder") or self.prefs.get("default_folder"))   # real path (the button shows only its name)
         self.queue_items    = []     # [{"url", "row", "status"}, ...] loaded from a text file
         self._queue_running = False
         self._queue_stop    = False
@@ -1022,7 +1023,7 @@ class App(MDApp):
         return root
 
     def on_start(self):
-        self._set_path(self._download_dir)
+        self._set_path(self._download_dir, remember=False)
         self._refresh_prefs_ui()
         Window.bind(on_drop_file=self._on_drop_file)            # drag & drop a .txt of links
         Clock.schedule_interval(lambda dt: self._sync_download_btn(), 0.4)
@@ -1110,10 +1111,14 @@ class App(MDApp):
     def _get_path(self):
         return (self._download_dir or "").strip()
 
-    def _set_path(self, folder):
-        """Remember the real folder; the button shows only its name (e.g. Downloads)."""
+    def _set_path(self, folder, remember=True):
+        """Remember the real folder; the button shows only its name (e.g. Downloads).
+        remember=True also saves it as the last used folder for the next start."""
         self._download_dir = folder
         self.root.ids.path_btn.text = self._folder_label(folder)
+        if remember and folder and self.prefs.get("last_folder") != folder:
+            self.prefs["last_folder"] = folder
+            self._save_prefs()
 
     # ─── Platform sidebar ─────────────────────────────────────
     def select_platform(self, key):
@@ -2556,6 +2561,11 @@ class App(MDApp):
                     if i in chosen and vid not in downloaded_ids]
         skipped  = len(selected) - len(new_urls)
 
+        # Download in DESCENDING order: the newest video (last position in the
+        # playlist) first, then going down to the oldest one.
+        # Track numbers still use the original playlist position (see url_to_index).
+        new_urls.reverse()
+
         if skipped > 0:
             self.log(f"Already downloaded : {skipped} song(s) — skipping")
         if not new_urls:
@@ -2569,7 +2579,7 @@ class App(MDApp):
                 )
             return
 
-        self.log(f"New songs to download : {len(new_urls)} of {len(selected)}")
+        self.log(f"New songs to download : {len(new_urls)} of {len(selected)}  (newest first)")
 
         self._pl_total = len(new_urls)
         failed = []
@@ -3404,7 +3414,8 @@ class App(MDApp):
             ids.get_info_btn.md_bg_color   = get_color_from_hex("#3D3D3A")
             ids.get_info_btn.text_color    = get_color_from_hex("#C2C0B6")
             ids.download_btn.text          = "Download Video"
-            self._set_path(self._valid_folder(self.prefs.get("default_folder")))
+            self._set_path(self._valid_folder(self.prefs.get("last_folder") or self.prefs.get("default_folder")),
+                           remember=False)
             ids.progress.value             = 0
             ids.pct_label.text             = ""
             ids.log.text                   = ""
