@@ -154,8 +154,7 @@ KV = '''
             points: self.center_x - self.width * .12, self.center_y - self.height * .25, self.center_x - self.width * .12, self.center_y + self.height * .25, self.center_x + self.width * .2, self.center_y
 
 <SideItem>:
-    size_hint_y: None
-    height: sdp(76)
+    size_hint_y: 1
     canvas.before:
         Color:
             rgba: get_color_from_hex("#C2C0B6") if root.selected else get_color_from_hex("#3D3D3A")
@@ -492,7 +491,7 @@ MDScreen:
             BoxLayout:
                 orientation: "vertical"
                 size_hint: .2, None
-                height: self.minimum_height
+                height: center_card.height
                 pos_hint: {"top": 1}
                 canvas.after:
                     Color:
@@ -788,7 +787,7 @@ MDScreen:
             MDCard:
                 orientation: "vertical"
                 size_hint: .32, None
-                height: center_card.height * 0.9
+                height: center_card.height
                 pos_hint: {"top": 1}
                 padding: [sdp(30), sdp(26), sdp(30), sdp(44)]
                 spacing: sdp(12)
@@ -919,7 +918,12 @@ def default_downloads_dir():
                 return path
         except Exception:
             pass
-    return os.path.join(os.path.expanduser("~"), "Downloads")
+    folder = os.path.join(os.path.expanduser("~"), "Downloads")
+    try:
+        os.makedirs(folder, exist_ok=True)      # create it if this PC has no Downloads folder yet
+    except Exception:
+        pass
+    return folder
 
 
 # Saved user preferences (Settings page). Stored in ~/.universal_video_downloader.json
@@ -927,7 +931,7 @@ DEFAULT_PREFS = {
     "sound":           True,
     "embed_thumbnail": True,
     "queue_enabled":   True,
-    "default_folder":  default_downloads_dir(),
+    "default_folder":  "",     # empty = this PC's own Downloads folder (resolved at runtime)
     "last_folder":     "",      # last folder chosen with Browse (remembered between runs)
 }
 PREFS_FILE = os.path.join(os.path.expanduser("~"), ".universal_video_downloader.json")
@@ -3196,7 +3200,7 @@ class App(MDApp):
             btn.text        = "ON" if on else "OFF"
             btn.md_bg_color = get_color_from_hex("#C2C0B6" if on else "#3D3D3A")
             btn.text_color  = get_color_from_hex("#262624" if on else "#C2C0B6")
-        ids.folder_lbl.text = self.prefs.get("default_folder", "")
+        ids.folder_lbl.text = self.prefs.get("default_folder") or default_downloads_dir()
         self._apply_queue_pref()
 
     def _apply_queue_pref(self):
